@@ -1,89 +1,61 @@
-﻿@using System.Text.Json
-@using WTT_BundleMaster.Services
-@inject ConfigurationService ConfigService
-@inject RemapperService RemapperService
-@inject LogService LogService
-@inject ISnackbar Snackbar
+@page "/settings"
+@implements IDisposable
+@inject ConfigurationService Settings
+@inject RemapperService Remapper
+@inject ReplacerService Replacer
 
-<MudDialog>
-    <TitleContent>
-        <MudText Typo="Typo.h6">Application Settings</MudText>
-    </TitleContent>
-
-    <DialogContent>
-        <MudPaper Elevation="0" Class="@PaperClass">
-            <MudCheckBox @bind-Value="LoadLastRemapOnStart"
-                         Label="Load Default Remap on Application Start (2019-2022 Remap File)"
-                         Class="@CheckboxClass"/>
-
-            <MudCheckBox @bind-Value="CompressBundles"
-                         Label="Compress Bundles On Build (LZMA)"
-                         Class="@CheckboxClass"/>
-        </MudPaper>
-    </DialogContent>
-
-    <DialogActions>
-        <MudButton OnClick="Close" Color="Color.Secondary">Close</MudButton>
-    </DialogActions>
-</MudDialog>
+<h1>Settings</h1>
+<div class="settings">
+    <label class="setting toggle">
+        <span>Dark mode<small>Use a dark workspace and window frame.</small></span>
+        <input type="checkbox" role="switch" @bind="Config.DarkMode" @bind:after="Settings.SaveConfigurationAsync"/>
+    </label>
+    <label class="setting toggle">
+        <span>Load built-in remap at startup<small>Start with the SPT 4.1 → 5.0.x remap.</small></span>
+        <input type="checkbox" role="switch" @bind="Config.LoadLastRemapOnStart" @bind:after="Settings.SaveConfigurationAsync"/>
+    </label>
+    <label class="setting toggle">
+        <span>LZMA compression<small>Compress modified bundles to reduce file size.</small></span>
+        <input type="checkbox" role="switch" disabled="@Replacer.IsProcessing" @bind="Config.CompressBundles" @bind:after="Settings.SaveConfigurationAsync"/>
+    </label>
+    <label class="setting">
+        <span>Parallel workers<small>Auto balances CPU and memory. More workers use more RAM.</small></span>
+        <select @bind="Config.WorkerCount" @bind:after="Settings.SaveConfigurationAsync"
+                disabled="@(Replacer.IsProcessing || Remapper.IsProcessing)">
+            <option value="0">Auto</option>
+            @for (var i = 1; i <= BatchWorkers.Maximum; i++)
+            {
+                <option value="@i">@i</option>
+            }
+        </select>
+    </label>
+    <label class="setting">
+        <span>Log level<small>Choose how much detail appears in the activity log.</small></span>
+        <select @bind="Config.LogLevel" @bind:after="Settings.SaveConfigurationAsync">
+            @foreach (var level in Enum.GetValues<LogLevel>())
+            {
+                <option value="@level">@level</option>
+            }
+        </select>
+    </label>
+    <PathPicker Id="game" Label="SPT 5.0.x installation" Hint="Select the target game folder" Value="@Remapper.GamePath"
+                OnPick="Remapper.PickGamePath" Disabled="@Remapper.IsProcessing"/>
+</div>
 
 @code {
-    [CascadingParameter] MudDialogInstance MudDialog { get; set; }
-
-    private const string CheckboxClass = "mb-3";
-    private const string PaperClass = "pa-4";
-
-    private bool _loadLastRemapBacking;
-    private bool _compressBundlesBacking;
-
-    public bool LoadLastRemapOnStart
-    {
-        get => _loadLastRemapBacking;
-        set => SetAndUpdate(ref _loadLastRemapBacking, value, UpdateLoadLastRemapAsync);
-    }
-
-    public bool CompressBundles
-    {
-        get => _compressBundlesBacking;
-        set => SetAndUpdate(ref _compressBundlesBacking, value, UpdateCompressBundlesAsync);
-    }
-
     protected override void OnInitialized()
     {
-        (_loadLastRemapBacking, _compressBundlesBacking) =
-            (ConfigService.Config.LoadLastRemapOnStart, ConfigService.Config.CompressBundles);
+        Replacer.StateChanged += Refresh;
+        Remapper.OnStateChanged += Refresh;
     }
 
-    private async Task UpdateCompressBundlesAsync(bool newValue)
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
     {
-        ConfigService.Config.CompressBundles = newValue;
-        await ConfigService.SaveConfigurationAsync();
-        Snackbar.Add("Compression setting updated", Severity.Success);
-        StateHasChanged();
+        Replacer.StateChanged -= Refresh;
+        Remapper.OnStateChanged -= Refresh;
     }
 
-    private async Task UpdateLoadLastRemapAsync(bool newValue)
-    {
-        ConfigService.Config.LoadLastRemapOnStart = newValue;
-
-        if (newValue)
-        {
-            await RemapperService.LoadDefaultRemapAsync();
-            StateHasChanged();
-        }
-
-        await ConfigService.SaveConfigurationAsync();
-        Snackbar.Add("Settings updated", Severity.Success);
-        StateHasChanged();
-    }
-
-    private void SetAndUpdate<T>(ref T backingField, T newValue, Func<T, Task> updateFunc)
-    {
-        if (EqualityComparer<T>.Default.Equals(backingField, newValue)) return;
-
-        backingField = newValue;
-        _ = updateFunc(newValue);
-    }
-
-    private void Close() => MudDialog.Close();
+    private AppConfig Config => Settings.Config;
 }
